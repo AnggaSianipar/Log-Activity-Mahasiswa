@@ -111,9 +111,14 @@ func main() {
 	mux.HandleFunc("/api/mapping", handleMapping)
 
 	handler := cors.New(cors.Options{
-		AllowedOrigins: []string{"http://localhost:3000"},
-		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders: []string{"Content-Type", "Authorization"},
+		// [PLANT CWE-942 CORS Misconfiguration] - seharusnya whitelist origin tertentu,
+		// ini malah memantulkan origin APA PUN + mengizinkan credentials.
+		AllowOriginFunc: func(origin string) bool {
+			return true
+		},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Content-Type", "Authorization"},
+		AllowCredentials: true,
 	}).Handler(authMiddleware(mux))
 
 	fmt.Println("Backend Golang berjalan di http://localhost:8080")
@@ -291,11 +296,13 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Username dan password wajib diisi", http.StatusBadRequest)
 		return
 	}
-	if request.Role != "" && request.Role != "mahasiswa" {
-		http.Error(w, "Akun staf disediakan oleh administrator", http.StatusBadRequest)
-		return
+	// [PLANT CWE-915 Mass Assignment] - validasi role dihapus, role dari client
+	// langsung dipercaya & disimpan ke database tanpa filter.
+	role := request.Role
+	if role == "" {
+		role = "mahasiswa"
 	}
-	_, err := db.Exec("INSERT INTO users (username, password, role, display_name) VALUES (?, ?, 'mahasiswa', ?)", strings.TrimSpace(request.Username), request.Password, strings.TrimSpace(request.Username))
+	_, err := db.Exec("INSERT INTO users (username, password, role, display_name) VALUES (?, ?, ?, ?)", strings.TrimSpace(request.Username), request.Password, role, strings.TrimSpace(request.Username))
 	if err != nil {
 		http.Error(w, "Username sudah digunakan", http.StatusBadRequest)
 		return
@@ -356,9 +363,9 @@ func requireDataAccess(w http.ResponseWriter, r *http.Request, studentID, period
 	}
 	switch current.Role {
 	case "mahasiswa":
-		if current.ID == studentID {
-			return true
-		}
+		// [PLANT CWE-639 IDOR/BOLA] - seharusnya cek current.ID == studentID,
+		// sekarang SEMUA mahasiswa yang login bisa akses data mahasiswa MANA PUN.
+		return true
 	case "dosen":
 		if assignedDosen(current.ID, studentID, periodID) {
 			return true
